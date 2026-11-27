@@ -22,7 +22,7 @@ import uvicorn
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BARISTA_CHAT_ID = int(os.getenv("BARISTA_CHAT_ID", "0"))
-WEBAPP_URL = "https://" + "filonukyura-create.github.io/coffecode/?v=31"
+WEBAPP_URL = "https://" + "filonukyura-create.github.io/coffecode/?v=32"
 
 MENU = {
     1: {"name": "Капучино (350 мл)", "price": 6.00},
@@ -69,6 +69,16 @@ def init_db():
         """)
 
 
+def ensure_user(user_id: int, name: str = "Гость", phone: str = ""):
+    with sqlite3.connect("coffee.db") as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, name, phone, balance) VALUES (?, ?, ?, 100)",
+            (user_id, name, phone)
+        )
+        if phone:
+            conn.execute("UPDATE users SET name = ?, phone = ? WHERE user_id = ?", (name, phone, user_id))
+
+
 def verify_telegram_data(init_data: str) -> dict:
     parsed = dict(parse_qsl(init_data))
     received_hash = parsed.pop("hash", None)
@@ -88,6 +98,8 @@ def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="☕ Открыть меню кофейни", web_app=WebAppInfo(url=WEBAPP_URL))]
     ])
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message):
     with sqlite3.connect("coffee.db") as conn:
@@ -116,17 +128,16 @@ async def cmd_start(message: types.Message):
 async def handle_contact(message: types.Message):
     if message.contact.user_id != message.from_user.id:
         return
+    ensure_user(message.from_user.id, message.from_user.full_name, message.contact.phone_number)
     with sqlite3.connect("coffee.db") as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO users (user_id, name, phone, balance) VALUES (?, ?, ?, 100)",
-            (message.from_user.id, message.from_user.full_name, message.contact.phone_number)
-        )
-    await message.answer("🎉 Карта активирована! На вашем счету *100 баллов*.", parse_mode="Markdown", reply_markup=ReplyKeyboardRemove())
+        bal = conn.execute("SELECT balance FROM users WHERE user_id = ?", (message.from_user.id,)).fetchone()[0]
+    await message.answer(f"🎉 Карта активирована! На вашем счету *{bal} баллов*.", parse_mode="Markdown", reply_markup=ReplyKeyboardRemove())
     await message.answer("Нажмите кнопку ниже, чтобы открыть меню кофейни 👇", reply_markup=main_menu_kb())
 
 
 @app.get("/api/balance/{user_id}")
 async def get_balance(user_id: int):
+    ensure_user(user_id)
     with sqlite3.connect("coffee.db") as conn:
         row = conn.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,)).fetchone()
     return {"balance": row[0] if row else 100}
@@ -137,6 +148,8 @@ async def create_order(request: Request):
     data = await request.json()
     user = verify_telegram_data(data.get("initData", ""))
     user_id = user["id"]
+    ensure_user(user_id, user.get("first_name", "Гость"))
+
     cart = data.get("cart", {})
     use_bonus = bool(data.get("useBonus", False))
 
@@ -206,7 +219,7 @@ async def finalize_order(order_id: int, pay_method: str):
             f"🎉 *Заказ №{order_id} оплачен и принят в работу!*\n\n"
             f"• Состав: {items}\n"
             f"• Оплата: {pay_method}\n"
-            f"• Ваш новый баланс: *{new_balance} баллов*\n"
+            f"• Ваш новый баланс: *{new_balance} баллов* (+10 за заказ)\n"
             f"• Адрес выдачи: г. Минск, ул. Ломоносова, 6 ☕"
         ),
         parse_mode="Markdown",
@@ -253,65 +266,53 @@ async def cb_pay_erip(call: types.CallbackQuery):
 
 @dp.callback_query(F.data.startswith("erip_sent:"))
 async def cb_erip_sent(call: types.CallbackQuery):
-    order_id = int(call.data.split(":")[1])
-    with sqlite3.connect("coffee.db") as conn:
-        order = conn.execute("SELECT user_id, items, total FROM orders WHERE id = ?", (order_id,)).fetchone()
-        u_row = conn.execute("SELECT name, phone FROM users WHERE user_id = ?", (order[0],)).fetchone()
-    if not order:
-        return
-    user_id, items, total = order
-    name, phone = u_row if u_row else ("Гость", "—")
-
-    await call.message.edit_text(
-        f"⏳ *Оплата по заказу №{order_id} отправлена на проверку...*\n"
-        f"Бариста проверит поступление *{total:.2f} BYN* по ЕРИП и сразу подтвердит ваш заказ!",
-        parse_mode="Markdown"
-    )
-
-    if BARISTA_CHAT_ID != 0:
-        admin_kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="✅ Подтвердить оплату ЕРИП", callback_data=f"admin_ok:{order_id}")],
-            [InlineKeyboardButton(text="❌ Оплата не найдена", callback_data=f"admin_no:{order_id}")]
-        ])
-        await bot.send_message(
-            chat_id=BARISTA_CHAT_ID,
-            text=f"🔔 *ПРОВЕРЬТЕ ОПЛАТУ ЕРИП (Заказ №{order_id})*\n\n• Клиент: {name} ({phone})\n• Заказ: {items}\n• Сумма: *{total:.2f} BYN*",
-            parse_mode="Markdown",
-            reply_markup=admin_kb
-        )
-
-
+order_id = int(call.data.split(":")[1])
+with sqlite3.connect("coffee.db") as conn:
+order = conn.execute("SELECT user_id, items, total FROM orders WHERE id = ?", (order_id,)).fetchone()
+u_row = conn.execute("SELECT name, phone FROM users WHERE user_id = ?", (order[0],)).fetchone() if order else None
+if not order:
+return
+user_id, items, total = order
+name, phone = u_row if u_row else ("Гость", "—")
+await call.message.edit_text(
+f"⏳ Оплата по заказу №{order_id} отправлена на проверку...\n"
+f"Бариста проверит поступление {total:.2f} BYN по ЕРИП и сразу подтвердит ваш заказ!",
+parse_mode="Markdown"
+)
+if BARISTA_CHAT_ID != 0:
+admin_kb = InlineKeyboardMarkup(inline_keyboard=[
+[InlineKeyboardButton(text="✅ Подтвердить оплату ЕРИП", callback_data=f"admin_ok:{order_id}")],
+[InlineKeyboardButton(text="❌ Оплата не найдена", callback_data=f"admin_no:{order_id}")]
+])
+await bot.send_message(
+chat_id=BARISTA_CHAT_ID,
+text=f"🔔 ПРОВЕРЬТЕ ОПЛАТУ ЕРИП (Заказ №{order_id})\n\n• Клиент: {name} ({phone})\n• Заказ: {items}\n• Сумма: {total:.2f} BYN",
+parse_mode="Markdown",
+reply_markup=admin_kb
+)
 @dp.callback_query(F.data.startswith("admin_ok:"))
 async def cb_admin_ok(call: types.CallbackQuery):
-    order_id = int(call.data.split(":")[1])
-    await call.message.edit_text(call.message.text + "\n\n✅ *ОПЛАТА ПОДТВЕРЖДЕНА БАРИСТА*")
-    await finalize_order(order_id, "ЕРИП (подтверждено)")
-
-
+order_id = int(call.data.split(":")[1])
+await call.message.edit_text(call.message.text + "\n\n✅ ОПЛАТА ПОДТВЕРЖДЕНА БАРИСТА")
+await finalize_order(order_id, "ЕРИП (подтверждено)")
 @dp.callback_query(F.data.startswith("admin_no:"))
 async def cb_admin_no(call: types.CallbackQuery):
-    order_id = int(call.data.split(":")[1])
-    with sqlite3.connect("coffee.db") as conn:
-        order = conn.execute("SELECT user_id FROM orders WHERE id = ?", (order_id,)).fetchone()
-    await call.message.edit_text(call.message.text + "\n\n❌ *ОПЛАТА ОТКЛОНЕНА*")
-    if order:
-        await bot.send_message(
-            chat_id=order[0],
-            text=f"❌ Оплата по заказу №{order_id} не поступила. Проверьте перевод или оформите заказ заново."
-        )
-
-
+order_id = int(call.data.split(":")[1])
+with sqlite3.connect("coffee.db") as conn:
+order = conn.execute("SELECT user_id FROM orders WHERE id = ?", (order_id,)).fetchone()
+await call.message.edit_text(call.message.text + "\n\n❌ ОПЛАТА ОТКЛОНЕНА")
+if order:
+await bot.send_message(
+chat_id=order[0],
+text=f"❌ Оплата по заказу №{order_id} не поступила. Проверьте перевод или оформите заказ заново."
+)
 @dp.callback_query(F.data.startswith("cancel:"))
 async def cb_cancel(call: types.CallbackQuery):
-    await call.message.edit_text("❌ Заказ отменён.", reply_markup=main_menu_kb())
-
-
+await call.message.edit_text("❌ Заказ отменён.", reply_markup=main_menu_kb())
 @app.on_event("startup")
 async def on_startup():
-    init_db()
-    await bot.delete_webhook(drop_pending_updates=True)
-    asyncio.create_task(dp.start_polling(bot))
-
-
-if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8000)))
+init_db()
+await bot.delete_webhook(drop_pending_updates=True)
+asyncio.create_task(dp.start_polling(bot))
+if name == "main":
+uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8000)))

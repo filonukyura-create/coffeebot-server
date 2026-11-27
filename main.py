@@ -22,7 +22,7 @@ import uvicorn
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BARISTA_CHAT_ID = int(os.getenv("BARISTA_CHAT_ID", "0"))
-WEBAPP_URL = "https://" + "filonukyura-create.github.io/coffecode/?v=30"
+WEBAPP_URL = "https://" + "filonukyura-create.github.io/coffecode/?v=31"
 
 MENU = {
     1: {"name": "Капучино (350 мл)", "price": 6.00},

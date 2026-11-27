@@ -265,30 +265,35 @@ async def cb_pay_erip(call: types.CallbackQuery):
 
 
 @dp.callback_query(F.data.startswith("erip_sent:"))
+@dp.callback_query(F.data.startswith("erip_sent:"))
 async def cb_erip_sent(call: types.CallbackQuery):
     order_id = int(call.data.split(":")[1])
     with sqlite3.connect("coffee.db") as conn:
-order = conn.execute("SELECT user_id, items, total FROM orders WHERE id = ?", (order_id,)).fetchone()
-u_row = conn.execute("SELECT name, phone FROM users WHERE user_id = ?", (order[0],)).fetchone() if order else None
-if not order:
-return
-user_id, items, total = order
-name, phone = u_row if u_row else ("Гость", "—")
-await call.message.edit_text(
-f"⏳ Оплата по заказу №{order_id} отправлена на проверку...\n"
-f"Бариста проверит поступление {total:.2f} BYN по ЕРИП и сразу подтвердит ваш заказ!",
-parse_mode="Markdown"
-)
-if BARISTA_CHAT_ID != 0:
-admin_kb = InlineKeyboardMarkup(inline_keyboard=[
-[InlineKeyboardButton(text="✅ Подтвердить оплату ЕРИП", callback_data=f"admin_ok:{order_id}")],
-[InlineKeyboardButton(text="❌ Оплата не найдена", callback_data=f"admin_no:{order_id}")]
-])
-await bot.send_message(
-chat_id=BARISTA_CHAT_ID,
-text=f"🔔 ПРОВЕРЬТЕ ОПЛАТУ ЕРИП (Заказ №{order_id})\n\n• Клиент: {name} ({phone})\n• Заказ: {items}\n• Сумма: {total:.2f} BYN",
-parse_mode="Markdown",
-reply_markup=admin_kb
+        order = conn.execute("SELECT user_id, items, total FROM orders WHERE id = ?", (order_id,)).fetchone()
+        u_row = conn.execute("SELECT name, phone FROM users WHERE user_id = ?", (order[0],)).fetchone() if order else None
+    if not order:
+        return
+    user_id, items, total = order
+    name, phone = u_row if u_row else ("Гость", "—")
+
+    await call.message.edit_text(
+        f"⏳ *Оплата по заказу №{order_id} отправлена на проверку...*\n"
+        f"Бариста проверит поступление *{total:.2f} BYN* по ЕРИП и сразу подтвердит ваш заказ!",
+        parse_mode="Markdown"
+    )
+
+    if BARISTA_CHAT_ID != 0:
+        admin_kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Подтвердить оплату ЕРИП", callback_data=f"admin_ok:{order_id}")],
+            [InlineKeyboardButton(text="❌ Оплата не найдена", callback_data=f"admin_no:{order_id}")]
+        ])
+        await bot.send_message(
+            chat_id=BARISTA_CHAT_ID,
+            text=f"🔔 *ПРОВЕРЬТЕ ОПЛАТУ ЕРИП (Заказ №{order_id})*\n\n• Клиент: {name} ({phone})\n• Заказ: {items}\n• Сумма: *{total:.2f} BYN*",
+            parse_mode="Markdown",
+            reply_markup=admin_kb
+        )
+
 )
 @dp.callback_query(F.data.startswith("admin_ok:"))
 async def cb_admin_ok(call: types.CallbackQuery):

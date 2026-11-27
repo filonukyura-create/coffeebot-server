@@ -266,8 +266,8 @@ async def cb_pay_erip(call: types.CallbackQuery):
 
 @dp.callback_query(F.data.startswith("erip_sent:"))
 async def cb_erip_sent(call: types.CallbackQuery):
-order_id = int(call.data.split(":")[1])
-with sqlite3.connect("coffee.db") as conn:
+    order_id = int(call.data.split(":")[1])
+    with sqlite3.connect("coffee.db") as conn:
 order = conn.execute("SELECT user_id, items, total FROM orders WHERE id = ?", (order_id,)).fetchone()
 u_row = conn.execute("SELECT name, phone FROM users WHERE user_id = ?", (order[0],)).fetchone() if order else None
 if not order:
